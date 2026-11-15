@@ -21,7 +21,7 @@ function writeCompletedOrderedList() {
     const nameMatch = content.match(/<name>(.*?)<\/name>/);
     const name = nameMatch ? nameMatch[1] : '';
     // "1차", "22차" 등에서 차수 추출
-    const orderMatch = name.match(/^(\d+)차/);
+    const orderMatch = name.match(/(\d+)차/);
     const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
     return { file: f, name, order };
   });

@@ -104,7 +104,7 @@
       />
       <div class="timeline-ticks">
         <span>시작</span>
-        <span>{{ timelineEntries.length }}차 완료</span>
+        <span>{{ lastOrder }}차 완료</span>
       </div>
     </div>
 
@@ -170,11 +170,16 @@ const timelineFiles = computed(() => {
   return timelineFileUrls.value.slice(0, timelineStep.value)
 })
 
+// 마지막 산행 차수 (차수 미기재 항목(999) 제외)
+const lastOrder = computed(() =>
+  timelineEntries.value.reduce((max, e) => (e.order < 999 && e.order > max ? e.order : max), 0)
+)
+
 const currentStepLabel = computed(() => {
   const total = timelineEntries.value.length
   const step = timelineStep.value
   if (step === 0) return '시작 전'
-  if (step >= total) return `전체 ${total}개 구간`
+  if (step >= total) return `${lastOrder.value}차 완료`
   const entry = timelineEntries.value[step - 1]
   return `${entry.order}차 — ${entry.name.replace(/^\d+차\s*/, '')}`
 })
