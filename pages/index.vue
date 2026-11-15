@@ -32,7 +32,7 @@
           ></div>
         </div>
         <span class="progress-text">
-          {{ completedFiles.length }} / {{ dataFiles.length }} 구간 완료
+          {{ lastOrder }} / {{ TOTAL_HIKES }}차 완료
         </span>
       </div>
 
@@ -152,10 +152,12 @@ const timelineStep = ref(0)
 const isPlaying = ref(false)
 let playTimer: ReturnType<typeof setInterval> | null = null
 
-const progressPercent = computed(() => {
-  if (dataFiles.value.length === 0) return 0
-  return Math.round((completedFiles.value.length / dataFiles.value.length) * 100)
-})
+// 전체 산행 차수 (45차가 마지막 산행)
+const TOTAL_HIKES = 45
+
+const progressPercent = computed(() =>
+  Math.min(100, Math.round((lastOrder.value / TOTAL_HIKES) * 100))
+)
 
 // 타임라인 파일 URL 목록 (진행 순서)
 const timelineFileUrls = computed(() =>
