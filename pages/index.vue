@@ -507,7 +507,12 @@ onMounted(async () => {
   await fetchFileLists()
   // 초기: 타임라인을 최대로 설정 (전체 표시)
   timelineStep.value = timelineFileUrls.value.length
-  loadGpxFiles()
+  // 공유 링크(?finale)로 들어오면 완주 기념 재생을 바로 시작
+  if (isComplete.value && new URLSearchParams(window.location.search).has('finale')) {
+    startFinale()
+  } else {
+    loadGpxFiles()
+  }
 })
 
 // showCompletedOnly 변경 시 재로드 + 타임라인 리셋
