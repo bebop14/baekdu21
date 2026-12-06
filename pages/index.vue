@@ -8,7 +8,7 @@
     ></div>
 
     <!-- 지도 위 오버레이 패널 -->
-    <div class="overlay-panel">
+    <div class="overlay-panel" v-show="!isFinale">
       <div class="panel-header">
         <h1 class="title">이우백두 21기</h1>
         <button
@@ -28,12 +28,24 @@
         <div class="progress-bar-container">
           <div
             class="progress-bar-fill"
+            :class="{ complete: isComplete }"
             :style="{ width: progressPercent + '%' }"
           ></div>
         </div>
-        <span class="progress-text">
-          {{ lastOrder }} / {{ TOTAL_HIKES }}차 완료
+        <span class="progress-text" :class="{ complete: isComplete }">
+          <template v-if="isComplete">완주! </template>{{ lastOrder }} / {{ TOTAL_HIKES }}차 완료
         </span>
+        <button
+          v-if="isComplete"
+          type="button"
+          class="finale-btn"
+          @click="startFinale"
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 20 L9.5 8 L13 14 L15.5 10 L21 20 Z" />
+          </svg>
+          완주 기념 보기
+        </button>
       </div>
 
       <!-- 접기/펼치기 영역 -->
@@ -73,7 +85,7 @@
     </div>
 
     <!-- 타임라인 슬라이더 (완료 구간 보기 모드에서만 표시) -->
-    <div v-if="showCompletedOnly && timelineEntries.length > 0" class="timeline-panel">
+    <div v-if="showCompletedOnly && timelineEntries.length > 0 && !isFinale" class="timeline-panel">
       <div class="timeline-header">
         <button
           class="play-btn"
@@ -108,14 +120,57 @@
       </div>
     </div>
 
+    <!-- 완주 기념 재생: 1차부터 차례로 그려지는 동안 표시 -->
+    <div v-if="isFinale" class="finale-caption" aria-live="polite">
+      <Transition name="caption" mode="out-in">
+        <div v-if="finaleEntry" :key="finaleEntry.order" class="caption-body">
+          <span class="caption-order" :style="{ color: orderColor(finaleEntry.order, TOTAL_HIKES) }">
+            {{ finaleEntry.order }}<small>차</small>
+          </span>
+          <span class="caption-meta">
+            <span class="caption-title">{{ finaleEntry.title || finaleEntry.name }}</span>
+            <span class="caption-date">{{ formatDate(finaleEntry.date) }}</span>
+          </span>
+        </div>
+        <div v-else key="intro" class="caption-body">
+          <span class="caption-intro">이우백두 21기 · 백두대간 {{ TOTAL_HIKES }}차의 기록</span>
+        </div>
+      </Transition>
+    </div>
+
+    <div v-if="isFinale" class="finale-footer">
+      <div class="finale-progress">
+        <div
+          class="finale-progress-fill"
+          :style="{ width: (finaleStep / Math.max(1, finaleEntries.length)) * 100 + '%' }"
+        ></div>
+      </div>
+      <div class="finale-counters">
+        <span><strong>{{ finaleStep }}</strong> / {{ finaleEntries.length }}차</span>
+        <span>계획 거리 약 <strong>{{ Math.round(finaleTotals.totalKm).toLocaleString('ko-KR') }}</strong> km</span>
+        <span>오르막 약 <strong>{{ (Math.round(finaleTotals.totalAscentM / 100) * 100).toLocaleString('ko-KR') }}</strong> m</span>
+        <button type="button" class="skip-btn" @click="skipFinale">건너뛰기</button>
+      </div>
+    </div>
+
+    <CompletionCelebration
+      v-if="showCelebration"
+      :summary="summary"
+      :entries="timelineEntries"
+      :total="TOTAL_HIKES"
+      @close="showCelebration = false"
+      @replay="startFinale"
+    />
+
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, watch, onUnmounted } from 'vue'
+import { ref, computed, onMounted, watch, onUnmounted, nextTick } from 'vue'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import 'leaflet-gpx'
+import { formatDate, isNumbered, orderColor, summarize, type TimelineEntry } from '~/utils/hikeStats'
 
 const config = useRuntimeConfig()
 const baseURL = config.app.baseURL || '/'
@@ -136,17 +191,14 @@ const isPanelExpanded = ref(false)
 let map: L.Map | null = null
 let gpxLayers: any[] = []
 let markerLayers: L.Marker[] = []
+// clearGpxLayers 호출 시 증가 — 이전 세대의 비동기 GPX 로드 결과는 무시
+let loadGeneration = 0
 
 const dataFiles = ref<string[]>([])
 const completedFiles = ref<string[]>([])
 
 
 // 타임라인 관련
-interface TimelineEntry {
-  file: string
-  name: string
-  order: number
-}
 const timelineEntries = ref<TimelineEntry[]>([])
 const timelineStep = ref(0)
 const isPlaying = ref(false)
@@ -177,21 +229,34 @@ const lastOrder = computed(() =>
   timelineEntries.value.reduce((max, e) => (e.order < 999 && e.order > max ? e.order : max), 0)
 )
 
+const isComplete = computed(() => lastOrder.value >= TOTAL_HIKES)
+const summary = computed(() => summarize(timelineEntries.value))
+
+const completedUrl = (file: string) => `${baseURL}completed/${file}`
+
+// 완료 구간은 차수에 따라 1차(진한 빨강) → 45차(주황) 그라데이션
+const orderByUrl = computed(
+  () => new Map(timelineEntries.value.map(e => [completedUrl(e.file), e.order]))
+)
+function completedColor(url: string) {
+  return orderColor(orderByUrl.value.get(url) ?? 999, TOTAL_HIKES)
+}
+
 const currentStepLabel = computed(() => {
   const total = timelineEntries.value.length
   const step = timelineStep.value
   if (step === 0) return '시작 전'
   if (step >= total) return `${lastOrder.value}차 완료`
   const entry = timelineEntries.value[step - 1]
-  return `${entry.order}차 — ${entry.name.replace(/^\d+차\s*/, '')}`
+  return `${entry.order}차 — ${entry.title || entry.name.replace(/^\d+차\s*/, '')}`
 })
 
 const gpxFiles = computed(() =>
   showCompletedOnly.value ? completedFiles.value : dataFiles.value
 )
 
-const trackColor = computed(() =>
-  showCompletedOnly.value ? '#2563eb' : '#dc2626'
+const trackColor = computed<string | ((url: string) => string)>(() =>
+  showCompletedOnly.value ? completedColor : '#dc2626'
 )
 
 async function fetchFileLists() {
@@ -204,6 +269,7 @@ async function fetchFileLists() {
 }
 
 function clearGpxLayers() {
+  loadGeneration++
   gpxLayers.forEach(layer => map?.removeLayer(layer))
   gpxLayers = []
   clearMarkers()
@@ -249,9 +315,16 @@ function addMarkerForGpxLayer(gpxLayer: any) {
   }
 }
 
-function loadGpxFilesFromList(files: string[], color: string, fitMap: boolean = true) {
-  if (!map) return
+function loadGpxFilesFromList(
+  files: string[],
+  color: string | ((url: string) => string),
+  fitMap: boolean = true,
+  weight: number = 5
+): any[] {
+  if (!map) return []
   const bounds = new L.LatLngBounds()
+  const generation = loadGeneration
+  const created: any[] = []
 
   let completedLoads = 0
 
@@ -265,11 +338,12 @@ function loadGpxFilesFromList(files: string[], color: string, fitMap: boolean = 
         wptIcon: false
       },
       polyline_options: {
-        color,
-        weight: 5,
-        opacity: 0.9
+        color: typeof color === 'function' ? color(gpxUrl) : color,
+        weight,
+        opacity: 1
       }
     }).on('loaded', function(e: any) {
+      if (generation !== loadGeneration) return
       bounds.extend(e.target.getBounds())
       addMarkerForGpxLayer(e.target)
 
@@ -279,8 +353,10 @@ function loadGpxFilesFromList(files: string[], color: string, fitMap: boolean = 
       }
     }).addTo(map)
     gpxLayers.push(gpxLayer)
+    created.push(gpxLayer)
   })
 
+  return created
 }
 
 function loadGpxFiles() {
@@ -292,7 +368,7 @@ function onSliderInput() {
   stopPlay()
   clearGpxLayers()
   if (timelineStep.value === 0) return
-  loadGpxFilesFromList(timelineFiles.value, '#2563eb')
+  loadGpxFilesFromList(timelineFiles.value, completedColor)
 }
 
 // 재생/정지
@@ -323,7 +399,7 @@ function startPlay() {
     // 새로 추가된 파일 하나만 로드
     const newFile = timelineFileUrls.value[timelineStep.value - 1]
     if (newFile) {
-      loadGpxFilesFromList([newFile], '#2563eb', false)
+      loadGpxFilesFromList([newFile], completedColor, false)
     }
   }, 800)
 }
@@ -336,7 +412,94 @@ function stopPlay() {
   }
 }
 
+// ---- 완주 기념 재생 ----
+// 백두대간 남한 구간 전체(지리산 ~ 진부령)가 들어오는 범위
+const DAEGAN_BOUNDS = L.latLngBounds([35.2, 127.35], [38.4, 128.75])
+const FINALE_INTERVAL_MS = 900
+
+const isFinale = ref(false)
+const finaleStep = ref(0)
+const showCelebration = ref(false)
+let finaleTimer: ReturnType<typeof setInterval> | null = null
+let celebrationTimer: ReturnType<typeof setTimeout> | null = null
+let markersBeforeFinale = true
+let newestLayers: any[] = []
+
+const finaleEntries = computed(() => timelineEntries.value.filter(isNumbered))
+const finaleEntry = computed(() =>
+  finaleStep.value > 0 ? finaleEntries.value[finaleStep.value - 1] : null
+)
+const finaleTotals = computed(() => summarize(finaleEntries.value.slice(0, finaleStep.value)))
+
+function clearFinaleTimers() {
+  if (finaleTimer) clearInterval(finaleTimer)
+  if (celebrationTimer) clearTimeout(celebrationTimer)
+  finaleTimer = null
+  celebrationTimer = null
+}
+
+// 직전에 그린 구간의 강조(굵은 선)를 해제
+function settleNewest() {
+  newestLayers.forEach(layer => layer.setStyle?.({ weight: 5 }))
+  newestLayers = []
+}
+
+async function startFinale() {
+  if (!map || finaleEntries.value.length === 0) return
+  stopPlay()
+  clearFinaleTimers()
+  showCelebration.value = false
+
+  if (!showCompletedOnly.value) {
+    showCompletedOnly.value = true
+    await nextTick()
+  }
+  if (!isFinale.value) markersBeforeFinale = showMarkers.value
+  showMarkers.value = false
+  clearGpxLayers()
+  newestLayers = []
+  finaleStep.value = 0
+  isFinale.value = true
+  map.flyToBounds(DAEGAN_BOUNDS, { duration: 1.2 })
+
+  finaleTimer = setInterval(() => {
+    if (finaleStep.value >= finaleEntries.value.length) {
+      finishFinale()
+      return
+    }
+    settleNewest()
+    finaleStep.value++
+    const entry = finaleEntries.value[finaleStep.value - 1]
+    newestLayers = loadGpxFilesFromList([completedUrl(entry.file)], completedColor, false, 9)
+  }, FINALE_INTERVAL_MS)
+}
+
+function finishFinale() {
+  clearFinaleTimers()
+  settleNewest()
+  isFinale.value = false
+  timelineStep.value = timelineFileUrls.value.length
+  showMarkers.value = markersBeforeFinale
+  celebrationTimer = setTimeout(() => {
+    showCelebration.value = true
+  }, 700)
+}
+
+// 남은 구간을 한 번에 그리고 바로 축하 화면으로
+function skipFinale() {
+  const remaining = finaleEntries.value.slice(finaleStep.value).map(e => completedUrl(e.file))
+  finaleStep.value = finaleEntries.value.length
+  loadGpxFilesFromList(remaining, completedColor, false)
+  map?.flyToBounds(DAEGAN_BOUNDS, { duration: 0.6 })
+  finishFinale()
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && isFinale.value) skipFinale()
+}
+
 onMounted(async () => {
+  window.addEventListener('keydown', onKeydown)
   map = L.map('map').setView([36.8, 127.8], 8)
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -362,6 +525,8 @@ watch(showMarkers, toggleMarkerVisibility)
 
 onUnmounted(() => {
   stopPlay()
+  clearFinaleTimers()
+  window.removeEventListener('keydown', onKeydown)
 })
 </script>
 
@@ -378,6 +543,11 @@ onUnmounted(() => {
   position: absolute;
   inset: 0;
   z-index: 0;
+}
+
+/* 경로에 얇은 어두운 테두리 효과 */
+#map :deep(.leaflet-overlay-pane svg) {
+  filter: drop-shadow(0 0 1px rgba(15, 23, 42, 0.9)) drop-shadow(0 0 2px rgba(15, 23, 42, 0.5));
 }
 
 /* 오버레이 패널 */
@@ -473,6 +643,198 @@ onUnmounted(() => {
 .progress-text {
   font-size: 0.75em;
   color: #94a3b8;
+}
+
+.progress-bar-fill.complete {
+  background: linear-gradient(90deg, #b91c1c, #ea580c 60%, #f97316);
+}
+
+.progress-text.complete {
+  color: #fbbf24;
+  font-weight: 600;
+}
+
+.finale-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 0;
+  border: none;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  color: #1a1a2e;
+  font-size: 0.85em;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 2px 12px rgba(245, 158, 11, 0.35);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.finale-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(245, 158, 11, 0.5);
+}
+
+.finale-btn:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+/* 완주 기념 재생 */
+.finale-caption {
+  position: absolute;
+  top: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  width: min(520px, calc(100vw - 24px));
+  background: rgba(26, 26, 46, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: 16px;
+  padding: 14px 20px;
+  color: #e2e8f0;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+}
+
+.caption-body {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 52px;
+}
+
+.caption-order {
+  font-size: 2.6em;
+  font-weight: 800;
+  line-height: 1;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+  min-width: 2.2em;
+  text-align: right;
+}
+
+.caption-order small {
+  font-size: 0.4em;
+  font-weight: 600;
+  margin-left: 2px;
+}
+
+.caption-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.caption-title {
+  font-size: 1.05em;
+  font-weight: 600;
+  color: #fff;
+}
+
+.caption-date {
+  font-size: 0.8em;
+  color: #94a3b8;
+  font-variant-numeric: tabular-nums;
+}
+
+.caption-intro {
+  width: 100%;
+  text-align: center;
+  font-size: 1em;
+  font-weight: 600;
+  color: #e2e8f0;
+}
+
+.caption-enter-active,
+.caption-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.caption-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+.caption-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.finale-footer {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  width: min(520px, calc(100vw - 24px));
+  background: rgba(26, 26, 46, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-radius: 14px;
+  padding: 12px 18px;
+  color: #cbd5e1;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.35);
+}
+
+.finale-progress {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 10px;
+}
+
+.finale-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b91c1c, #ea580c 60%, #f97316);
+  background-size: 520px 100%;
+  border-radius: 3px;
+  transition: width 0.4s ease;
+}
+
+.finale-counters {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 0.8em;
+  font-variant-numeric: tabular-nums;
+}
+
+.finale-counters strong {
+  color: #fff;
+  font-size: 1.15em;
+}
+
+.skip-btn {
+  margin-left: auto;
+  background: rgba(255, 255, 255, 0.1);
+  border: none;
+  border-radius: 8px;
+  color: #e2e8f0;
+  font-size: 0.95em;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.skip-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.skip-btn:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caption-enter-active,
+  .caption-leave-active {
+    transition: none;
+  }
 }
 
 /* 토글 컨트롤 */
@@ -664,6 +1026,29 @@ onUnmounted(() => {
 
   .progress-info {
     margin-bottom: 0;
+  }
+
+  .finale-caption {
+    top: 10px;
+    padding: 10px 14px;
+  }
+
+  .caption-order {
+    font-size: 2em;
+  }
+
+  .caption-title {
+    font-size: 0.95em;
+  }
+
+  .finale-footer {
+    bottom: 12px;
+    padding: 10px 14px;
+  }
+
+  .finale-counters {
+    gap: 10px;
+    font-size: 0.75em;
   }
 
   .timeline-panel {

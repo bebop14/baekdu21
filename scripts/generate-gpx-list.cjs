@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { buildTimelineEntry } = require('./gpx-stats.cjs');
 
 function writeFileList(dir) {
   const absDir = path.join(__dirname, '..', 'public', dir);
@@ -16,18 +17,12 @@ function writeCompletedOrderedList() {
   const absDir = path.join(__dirname, '..', 'public', 'completed');
   const files = fs.readdirSync(absDir).filter(f => f.endsWith('.gpx'));
 
-  const entries = files.map(f => {
-    const content = fs.readFileSync(path.join(absDir, f), 'utf-8');
-    const nameMatch = content.match(/<name>(.*?)<\/name>/);
-    const name = nameMatch ? nameMatch[1] : '';
-    // "1차", "22차" 등에서 차수 추출
-    const orderMatch = name.match(/(\d+)차/);
-    const order = orderMatch ? parseInt(orderMatch[1], 10) : 999;
-    return { file: f, name, order };
-  });
+  const entries = files.map(f =>
+    buildTimelineEntry(f, fs.readFileSync(path.join(absDir, f), 'utf-8'))
+  );
 
   // 차수(진행 순서) 기준 정렬
-  entries.sort((a, b) => a.order - b.order);
+  entries.sort((a, b) => a.order - b.order || a.file.localeCompare(b.file));
 
   fs.writeFileSync(
     path.join(absDir, 'timeline.json'),

@@ -37,7 +37,7 @@ node scripts/generate-gpx-list.cjs
 1. GPX 파일은 `public/` 하위 두 디렉토리에 위치:
    - `public/data/` — 백두대간 전체 구간 GPX (기준 데이터, 변경 거의 없음)
    - `public/completed/` — 산행 완료 구간 GPX (월 2회 산행 후 추가)
-2. `scripts/generate-gpx-list.cjs`가 두 디렉토리를 읽어 각각 `filelist.json`을 생성하고, `completed/` GPX의 `<name>`에서 차수를 파싱해 차수순 `completed/timeline.json`을 생성 — npm 훅(`prebuild`, `pregenerate`)으로 빌드 전 자동 실행.
+2. `scripts/generate-gpx-list.cjs`가 두 디렉토리를 읽어 각각 `filelist.json`을 생성하고, `completed/` GPX의 `<name>`에서 차수·날짜·표시용 구간명을, 트랙에서 계획 거리·누적 오르막을 계산해 차수순 `completed/timeline.json`을 생성 (계산 로직은 `scripts/gpx-stats.cjs`) — npm 훅(`prebuild`, `pregenerate`)으로 빌드 전 자동 실행.
 3. `pages/index.vue`가 런타임에 `filelist.json`과 `timeline.json`을 fetch하여 `leaflet-gpx`로 GPX 트랙을 동적 로드. 진행 현황(`N / 45차 완료`)과 타임라인 슬라이더는 `timeline.json`의 최대 차수 기준.
 
 ### 지도 컴포넌트 (`pages/index.vue`)
@@ -49,6 +49,12 @@ node scripts/generate-gpx-list.cjs
   - **마커 표시** (`showMarkers`) — 구간 시작점 마커 및 이름 팝업 표시/숨김
 - Vue `watch`로 토글 변경 시 기존 트랙을 모두 제거하고 재로드
 - GitHub Pages 서브디렉토리 배포를 위해 `<base>` 태그 또는 `NUXT_APP_BASE_URL`에서 `baseURL`을 런타임에 계산
+
+### 완주 기념 (`components/CompletionCelebration.vue`, `utils/hikeStats.ts`)
+
+- 완료 경로는 차수에 따라 1차(진한 빨강) → 45차(주황) 그라데이션 (`orderColor`)
+- 45차 완료 시 "완주 기념 보기" 버튼 → 1차부터 차례로 그리는 재생 후 축하 카드(통계·전체 목록)
+- GPX는 산행 기획 당시 계획 경로라 거리·오르막은 "계획 기준, 약" 값으로 표시
 
 ### 배포
 
