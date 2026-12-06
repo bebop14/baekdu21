@@ -423,6 +423,8 @@ const showCelebration = ref(false)
 let finaleTimer: ReturnType<typeof setInterval> | null = null
 let celebrationTimer: ReturnType<typeof setTimeout> | null = null
 let markersBeforeFinale = true
+// 재생을 새로 시작/종료할 때마다 증가 — 지도 이동을 기다리는 동안 상태가 바뀌었는지 확인용
+let finaleRun = 0
 let newestLayers: any[] = []
 
 const finaleEntries = computed(() => timelineEntries.value.filter(isNumbered))
@@ -430,6 +432,19 @@ const finaleEntry = computed(() =>
   finaleStep.value > 0 ? finaleEntries.value[finaleStep.value - 1] : null
 )
 const finaleTotals = computed(() => summarize(finaleEntries.value.slice(0, finaleStep.value)))
+
+// 지도 이동 애니메이션이 끝날 때까지 대기 (moveend가 안 오면 timeoutMs 후 진행)
+function waitForMapMoveEnd(timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(fallback)
+      map?.off('moveend', done)
+      resolve()
+    }
+    const fallback = setTimeout(done, timeoutMs)
+    map?.once('moveend', done)
+  })
+}
 
 function clearFinaleTimers() {
   if (finaleTimer) clearInterval(finaleTimer)
@@ -460,7 +475,14 @@ async function startFinale() {
   newestLayers = []
   finaleStep.value = 0
   isFinale.value = true
+  const run = ++finaleRun
+
+  // 지도가 움직이는 도중에 경로를 그리면 엉뚱한 위치에 그려졌다가 이동하므로
+  // 이동이 끝난 뒤에 1차부터 그리기 시작
+  const moveDone = waitForMapMoveEnd(2000)
   map.flyToBounds(DAEGAN_BOUNDS, { duration: 1.2 })
+  await moveDone
+  if (run !== finaleRun || !isFinale.value) return
 
   finaleTimer = setInterval(() => {
     if (finaleStep.value >= finaleEntries.value.length) {
@@ -475,6 +497,7 @@ async function startFinale() {
 }
 
 function finishFinale() {
+  finaleRun++
   clearFinaleTimers()
   settleNewest()
   isFinale.value = false
@@ -486,12 +509,17 @@ function finishFinale() {
 }
 
 // 남은 구간을 한 번에 그리고 바로 축하 화면으로
-function skipFinale() {
+async function skipFinale() {
   const remaining = finaleEntries.value.slice(finaleStep.value).map(e => completedUrl(e.file))
   finaleStep.value = finaleEntries.value.length
-  loadGpxFilesFromList(remaining, completedColor, false)
-  map?.flyToBounds(DAEGAN_BOUNDS, { duration: 0.6 })
   finishFinale()
+  const run = finaleRun
+  // 지도 이동이 끝난 뒤에 남은 구간을 그려야 위치가 어긋나지 않음
+  const moveDone = waitForMapMoveEnd(1200)
+  map?.flyToBounds(DAEGAN_BOUNDS, { duration: 0.6 })
+  await moveDone
+  if (run !== finaleRun) return // 그 사이 "다시 보기"로 새 재생이 시작됨
+  loadGpxFilesFromList(remaining, completedColor, false)
 }
 
 function onKeydown(e: KeyboardEvent) {
