@@ -36,9 +36,9 @@ node scripts/generate-gpx-list.cjs
 
 1. GPX 파일은 `public/` 하위 두 디렉토리에 위치:
    - `public/data/` — 백두대간 전체 구간 GPX (기준 데이터, 변경 거의 없음)
-   - `public/completed/` — 산행 완료 구간 GPX (월 2회 산행 후 추가, 현재 23개)
-2. `scripts/generate-gpx-list.cjs`가 두 디렉토리를 읽어 각각 `filelist.json`을 생성 — npm 훅(`prebuild`, `pregenerate`)으로 빌드 전 자동 실행.
-3. `pages/index.vue`가 런타임에 두 `filelist.json`을 fetch하여 `leaflet-gpx`로 GPX 트랙을 동적 로드.
+   - `public/completed/` — 산행 완료 구간 GPX (월 2회 산행 후 추가)
+2. `scripts/generate-gpx-list.cjs`가 두 디렉토리를 읽어 각각 `filelist.json`을 생성하고, `completed/` GPX의 `<name>`에서 차수를 파싱해 차수순 `completed/timeline.json`을 생성 — npm 훅(`prebuild`, `pregenerate`)으로 빌드 전 자동 실행.
+3. `pages/index.vue`가 런타임에 `filelist.json`과 `timeline.json`을 fetch하여 `leaflet-gpx`로 GPX 트랙을 동적 로드. 진행 현황(`N / 45차 완료`)과 타임라인 슬라이더는 `timeline.json`의 최대 차수 기준.
 
 ### 지도 컴포넌트 (`pages/index.vue`)
 
@@ -59,6 +59,12 @@ GitHub Actions (`deploy.yml`)가 저장소 이름을 기반으로 `NUXT_APP_BASE
 산행 완료 후 아래 순서로 진행:
 
 1. 완료 구간 GPX를 `public/completed/`에 추가
-2. 같은 GPX를 `public/data/`에도 추가 (없거나 파일명이 다를 경우)
-3. `node scripts/generate-gpx-list.cjs` 실행 — `public/data/filelist.json`과 `public/completed/filelist.json` 두 개 동시 갱신
-4. GPX 파일 2개 + `filelist.json` 2개를 함께 커밋하고 push (push 시 GitHub Actions가 자동 배포)
+2. **GPX의 첫 번째 `<name>` 태그에 차수를 포함** — 예: `<name>43차 41구간 대관령 닭목령 (2026/11/14)</name>`
+   - 스크립트가 이름 속 `N차`(위치 무관)를 읽어 타임라인 순서와 진행 현황(`N / 45차 완료`)을 계산함
+   - 차수가 없으면 `order: 999`로 타임라인 맨 뒤에 붙고 진행 현황 계산에서 제외됨
+3. 같은 GPX를 `public/data/`에도 추가 (없거나 파일명이 다를 경우)
+4. `node scripts/generate-gpx-list.cjs` 실행 — `data/filelist.json`, `completed/filelist.json`, `completed/timeline.json` 갱신
+5. `completed/timeline.json`에서 새 항목의 `order`가 의도한 차수인지 확인
+6. GPX 파일 + `filelist.json` + `timeline.json`을 함께 커밋하고 push (push 시 GitHub Actions가 자동 배포)
+
+전체 산행은 45차(2026/11/28)가 마지막이며, `pages/index.vue`의 `TOTAL_HIKES` 상수(45)로 관리됨.
